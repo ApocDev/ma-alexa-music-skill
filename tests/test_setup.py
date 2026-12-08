@@ -327,6 +327,16 @@ def test_configure_ignores_an_empty_after_content(app, monkeypatch, tmp_path):
     assert app.effective_after_content() == "library"
 
 
+def test_the_invocation_name_completes_the_alias_step(app, monkeypatch, tmp_path):
+    """Inside Music Assistant only configure can finish the alias step."""
+    from ma_provider import setup_steps
+
+    monkeypatch.setattr(app.setup_state, "STATE_DIR", tmp_path)
+    assert not setup_steps.BY_KEY["alias"].done(app.setup_state.load())
+    app.configure(alias="music assistant")
+    assert setup_steps.BY_KEY["alias"].done(app.setup_state.load())
+
+
 # --- smapi seam -------------------------------------------------------------
 
 

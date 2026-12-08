@@ -158,6 +158,7 @@ def configure(public_base: str = "", storage_path: str = "",
               after_content: str = "",
               catalog_providers: list[str] | None = None,
               handoff_phrase: str = "",
+              alias: str = "",
               mass: Any = None, loop: Any = None) -> None:
     """Supply settings that do not come from the environment.
 
@@ -235,6 +236,12 @@ def configure(public_base: str = "", storage_path: str = "",
     if catalog_providers is not None:
         setup_state.update(
             catalog_providers=[str(p) for p in catalog_providers if p])
+
+    # The setup form's alias step is done once the state file names an alias,
+    # and inside Music Assistant the invocation name setting is where it comes
+    # from, so it is copied across too.
+    if alias:
+        setup_state.update(alias=alias)
 
 
 def require_public_base() -> None:

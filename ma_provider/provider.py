@@ -2123,6 +2123,7 @@ class MaAlexaProvider(PlayerProvider):
             # Copied into the setup-state file core reads per queue. The entry
             # requires a reload, so this init re-runs and the file tracks the UI.
             after_content=str(self.config.get_value(CONF_AFTER_CONTENT) or ""),
+            alias=str(self.config.get_value(CONF_ALIAS) or "").strip(),
             # Same rail: the catalog crawl reads these from the state file. A
             # list (possibly empty) rather than a string, so it is passed as-is.
             catalog_providers=list(
