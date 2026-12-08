@@ -2209,6 +2209,12 @@ class MaAlexaProvider(PlayerProvider):
 
     async def loaded_in_mass(self) -> None:
         self._apply_subsonic_patch()
+        if not self.config.get_value(CONF_USERNAME):
+            # Saving the settings reloads the provider, which lands back here.
+            self.logger.warning(
+                "No Amazon account saved yet. Echo players appear once the "
+                "email and password are saved in this provider's settings.")
+            return
         await self._login()
         await self.discover_players()
         await self._start_push()

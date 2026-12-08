@@ -296,14 +296,16 @@ def _settings_entries(
             type=ConfigEntryType.STRING,
             label="Amazon account email",
             category=CONNECTIONS_CATEGORY,
-            required=True,
+            # Optional so the provider can load and show this form. Music
+            # Assistant 2.10 has no add-provider form to collect it first.
+            required=False,
         ),
         ConfigEntry(
             key=CONF_PASSWORD,
             type=ConfigEntryType.SECURE_STRING,
             label="Amazon account password",
             category=CONNECTIONS_CATEGORY,
-            required=True,
+            required=False,
         ),
         ConfigEntry(
             key=CONF_OTP_SECRET,
