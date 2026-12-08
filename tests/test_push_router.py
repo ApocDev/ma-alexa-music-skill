@@ -116,7 +116,7 @@ def test_it_works_on_a_real_decoded_event():
     """Guards against the router and the parser drifting apart."""
     import json
 
-    from tests.test_push_events import RAW_VOLUME
+    from test_push_events import RAW_VOLUME
 
     event = push_events.decode(json.loads(RAW_VOLUME))[0]
     router = push_router.PushRouter()
