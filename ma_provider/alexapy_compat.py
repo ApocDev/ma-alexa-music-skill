@@ -1,6 +1,6 @@
 """Everywhere Music Assistant reaches past alexapy's public API, in one file.
 
-Written against **alexapy 1.29.17**, the version pinned in manifest.json.
+The fork uses the alexapy version that ships with its Music Assistant image.
 
 alexapy is a real dependency and does the hard part: it tracks Amazon's login
 pages, which change without notice, and it owns device registration, token

@@ -251,6 +251,16 @@ def check_music_post(base: str) -> dict:
     except OSError as exc:
         return check("POST /music with a real directive", False, f"{url} failed: {exc}")
     diag = _diag(url, status, headers, body)
+    if status == 403:
+        # Strict verification rejects our unsigned probe at the skill endpoint.
+        try:
+            payload = json.loads(body)["payload"]
+            if (payload["type"] == "INVALID_DIRECTIVE" and
+                    payload["message"] == "unverified request: missing Signature-256 and Signature headers"):
+                return check("POST /music with a real directive", True,
+                             "The skill received the POST and rejected the unsigned probe.", diag=diag)
+        except (ValueError, KeyError, TypeError):
+            pass
     if status != 200:
         return check("POST /music with a real directive", False,
                      f"{url} answered {status}. A 400 here usually means the proxy "

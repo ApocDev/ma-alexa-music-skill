@@ -206,6 +206,14 @@ def test_post_probe_failure_blames_the_proxy(monkeypatch):
     assert row["diag"]["status"] == 400
 
 
+def test_post_probe_distinguishes_skill_rejection_from_proxy_denial(monkeypatch):
+    error = app_module.error("Alexa", "INVALID_DIRECTIVE",
+                             "unverified request: missing Signature-256 and Signature headers")
+    for body, expected in ((json.dumps(error), True), ("Forbidden", False)):
+        monkeypatch.setattr(validate, "http_post_json", lambda *args: (403, body, {}))
+        assert validate.check_music_post("https://example.com")["ok"] is expected
+
+
 def test_the_checker_does_not_use_the_blocklisted_default_agent():
     """Cloudflare's free tier answers Python-urllib with 403; Amazon and
     browsers pass. The checks must not report an outage that is not there."""
