@@ -2363,6 +2363,9 @@ class MaAlexaProvider(PlayerProvider):
         MA runs as an HA add-on and the user would rather have one login: see
         README, "Running through Home Assistant instead".
         """
+        if not hasattr(self, "login"):
+            # No Amazon account saved yet, or the login settings were rejected.
+            return
         async with self._discovery_lock:
             devices = await AlexaAPI.get_devices(self.login)
         if not devices:
