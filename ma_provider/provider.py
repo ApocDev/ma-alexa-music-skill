@@ -2051,6 +2051,24 @@ class MaAlexaProvider(PlayerProvider):
         return self._minted(CONF_LINK_SECRET, "an account linking passphrase",
                             length=6)
 
+    def _saved_values(self) -> dict[str, ConfigValueType]:
+        """This instance's saved settings, with secrets decrypted."""
+        return {key: self.config.get_value(key) for key in self.config.values}
+
+    async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
+        """The options form. Music Assistant 2.10 asks the instance for it."""
+        return await get_config_entries(
+            self.mass, self.instance_id, values=self._saved_values())
+
+    async def handle_config_action(self, action: str) -> tuple[ConfigEntry, ...]:
+        """Run a settings button against the saved settings, then re-render.
+
+        Music Assistant 2.10 passes no form values with an action, so a button
+        sees what was last saved. Save typed changes before pressing one.
+        """
+        return await get_config_entries(
+            self.mass, self.instance_id, action, self._saved_values())
+
     async def handle_async_init(self) -> None:
         self.logger.info("ma_alexa provider build %s", build_stamp())
         self._discovery_lock = asyncio.Lock()
