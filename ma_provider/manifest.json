@@ -9,7 +9,7 @@
     "[alexapy](https://gitlab.com/keatontaylor/alexapy)",
     "[alexa provider](https://github.com/music-assistant/server/tree/master/music_assistant/providers/alexa) by @alams154, whose auth and discovery this follows"
   ],
-  "requirements": ["alexapy==1.30.0"],
+  "requirements": ["alexapy==1.40.1"],
   "documentation": "https://github.com/312-dev/ma-alexa-music-skill/blob/main/ma_provider/README.md",
   "multi_instance": true,
   "builtin": false

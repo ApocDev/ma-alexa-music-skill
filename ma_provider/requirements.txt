@@ -3,7 +3,7 @@
 # state the pin in one obvious place and to let the directory be pip-installed
 # by hand when debugging outside MA.
 #
-# Pinned to the version Music Assistant 2.10.13 ships for its own alexa
-# provider. A different pin would give pip two versions to reconcile inside one
-# container the moment both providers are enabled.
-alexapy==1.30.0
+# Newer than the 1.30.0 that Music Assistant 2.10.13 ships, because 1.30.0
+# cannot follow Amazon's /ax/claim sign-in page. The Dockerfile installs this
+# version over the bundled one, so both Alexa providers share it.
+alexapy==1.40.1
