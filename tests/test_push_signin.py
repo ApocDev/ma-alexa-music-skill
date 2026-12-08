@@ -131,16 +131,16 @@ def test_every_page_amazons_login_can_visit_is_routed():
     provider does -- that is a dead end in the middle of a flow that had
     otherwise succeeded.
     """
-    registered = {f"*.{push_signin.PROXY_WILDCARD}": object()}
+    registered = {f"*.{push_signin.proxy_path('tok')}*": object()}
 
     for method, path in (
-        ("GET", "/ma_alexa/auth/proxy/"),
-        ("GET", "/ma_alexa/auth/proxy/ap/signin"),
-        ("POST", "/ma_alexa/auth/proxy/ap/signin/146-931"),
-        ("GET", "/ma_alexa/auth/proxy/ap/cvf/verify"),
-        ("POST", "/ma_alexa/auth/proxy/ap/cvf/verify"),
-        ("GET", "/ma_alexa/auth/proxy/ap/mfa"),
-        ("POST", "/ma_alexa/auth/proxy/errors/validateCaptcha"),
+        ("GET", "/ma_alexa/auth/proxy/tok/"),
+        ("GET", "/ma_alexa/auth/proxy/tok/ap/signin"),
+        ("POST", "/ma_alexa/auth/proxy/tok/ap/signin/146-931"),
+        ("GET", "/ma_alexa/auth/proxy/tok/ap/cvf/verify"),
+        ("POST", "/ma_alexa/auth/proxy/tok/ap/cvf/verify"),
+        ("GET", "/ma_alexa/auth/proxy/tok/ap/mfa"),
+        ("POST", "/ma_alexa/auth/proxy/tok/errors/validateCaptcha"),
     ):
         assert _ma_catch_all_matches(registered, method, path), f"{method} {path}"
 
@@ -148,18 +148,20 @@ def test_every_page_amazons_login_can_visit_is_routed():
 def test_the_old_two_route_registration_would_have_missed_it():
     """Proves the test above is testing something."""
     old = {
-        "GET./ma_alexa/auth/proxy/": object(),
-        "POST./ma_alexa/auth/proxy/ap/signin/*": object(),
+        "GET./ma_alexa/auth/proxy/tok/": object(),
+        "POST./ma_alexa/auth/proxy/tok/ap/signin/*": object(),
     }
 
-    assert not _ma_catch_all_matches(old, "POST", "/ma_alexa/auth/proxy/ap/cvf/verify")
+    assert not _ma_catch_all_matches(old, "POST", "/ma_alexa/auth/proxy/tok/ap/cvf/verify")
 
 
 def test_the_wildcard_does_not_swallow_unrelated_paths():
-    registered = {f"*.{push_signin.PROXY_WILDCARD}": object()}
+    registered = {f"*.{push_signin.proxy_path('tok')}*": object()}
 
     assert not _ma_catch_all_matches(registered, "GET", "/api/players")
     assert not _ma_catch_all_matches(registered, "GET", "/ma_alexa/other")
+    assert not _ma_catch_all_matches(
+        registered, "GET", "/ma_alexa/auth/proxy/guess/ap/signin")
 
 
 def test_the_pkce_query_survives_the_path_change():

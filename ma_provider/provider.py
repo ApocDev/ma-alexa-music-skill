@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import aiohttp
 from alexapy import AlexaAPI, AlexaLogin
-from music_assistant_models.config_entries import ConfigEntry
+from music_assistant_models.config_entries import ConfigActionResult, ConfigEntry
 from music_assistant_models.config_entries import ConfigValueOption
 from music_assistant_models.enums import (
     ConfigEntryType,
@@ -67,6 +67,8 @@ from . import wizard
 from .tasks import MaAlexaTasks
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from music_assistant_models.config_entries import ConfigValueType, ProviderConfig
     from music_assistant_models.provider import ProviderManifest
     from music_assistant_models.queue_item import QueueItem
@@ -313,12 +315,7 @@ async def get_config_entries(
     visible in the step it belongs to by the time the page comes back.
     """
     values = values or {}
-    if action == ACTION_PUSH_SIGN_IN:
-        # Not handed to the wizard runner like the others. That runs in a
-        # worker thread and takes no `mass`, and this needs both an event loop
-        # and MA's webserver to put Amazon's login pages in front of a person.
-        await _run_push_sign_in(mass, instance_id, values)
-    elif action == wizard.ACTION_UPLOAD:
+    if action == wizard.ACTION_UPLOAD:
         # The one action that is not answered here. A library crawl is minutes
         # of work, so it is handed to MA's task controller and the button
         # returns at once with somewhere to watch it.
@@ -360,7 +357,8 @@ async def get_config_entries(
                 outcome.rows,
             )
         wizard.remember(wizard.ACTION_SETUP, outcome)
-    elif action:
+    elif action and action != ACTION_PUSH_SIGN_IN:
+        # The sign-in button is handled by MaAlexaProvider.handle_config_action.
         # Blocking: SMAPI is a series of HTTPS round trips and the library
         # crawl is Subsonic calls. MA calls this from the event loop, so it
         # goes to a worker thread rather than stalling playback for everyone.
@@ -389,16 +387,13 @@ async def _run_push_sign_in(
     mass: MusicAssistant,
     instance_id: str | None,
     values: dict[str, ConfigValueType],
-) -> None:
-    """Sign in to Amazon and keep the token live updates need.
+    on_url: Callable[[str], None],
+) -> bool:
+    """Sign in to Amazon and keep the session and the live updates token.
 
-    Reads credentials from the form values rather than from saved config, so
-    this works during first setup, before anything has been stored, which is
-    exactly when an operator is most likely to press it.
-
-    On success the running provider is told, so live updates come up without a
-    restart. During first setup there is no running provider yet and the token
-    on disk is picked up the next time it loads, which is moments later.
+    `on_url` receives the sign-in page URL as soon as it is ready. Returns
+    whether the sign-in succeeded; the provider reloads afterwards so its
+    Amazon login and live updates pick up what was saved.
     """
     logger = logging.getLogger(__name__)
     storage = pathlib.Path(mass.storage_path)
@@ -407,7 +402,7 @@ async def _run_push_sign_in(
         settings.set_push_status(
             "Fill in the Amazon account email and password first, then "
             "connect.")
-        return
+        return False
 
     # Reading a secret out of a config action is not one lookup, it is three
     # cases, and two of them look like a value while being useless.
@@ -454,11 +449,11 @@ async def _run_push_sign_in(
         settings.set_push_status(
             "Could not read the saved Amazon password. Re-enter it in the "
             "fields above, save, then connect.")
-        return
+        return False
 
     state = await push_signin.sign_in(
         mass, auth,
-        session_id=str(values.get("session_id") or ""),
+        on_url=on_url,
         url=str(values.get(CONF_AMAZON_URL) or "amazon.com"),
         email=email,
         password=password,
@@ -467,16 +462,7 @@ async def _run_push_sign_in(
         logger=logger,
     )
     settings.set_push_status(state.detail)
-    if not state.ok or instance_id is None:
-        return
-
-    provider = mass.get_provider(instance_id)
-    if isinstance(provider, MaAlexaProvider):
-        with contextlib.suppress(Exception):
-            await provider.push_stream.stop()
-        provider.push_auth = auth
-        provider.push_stream.auth = auth
-        await provider.push_stream.start()
+    return state.ok
 
 
 class AlexaDevice:
@@ -2060,14 +2046,46 @@ class MaAlexaProvider(PlayerProvider):
         return await get_config_entries(
             self.mass, self.instance_id, values=self._saved_values())
 
-    async def handle_config_action(self, action: str) -> tuple[ConfigEntry, ...]:
+    async def handle_config_action(
+        self, action: str
+    ) -> tuple[ConfigEntry, ...] | ConfigActionResult:
         """Run a settings button against the saved settings, then re-render.
 
         Music Assistant 2.10 passes no form values with an action, so a button
         sees what was last saved. Save typed changes before pressing one.
         """
+        if action == ACTION_PUSH_SIGN_IN:
+            return await self._start_sign_in()
         return await get_config_entries(
             self.mass, self.instance_id, action, self._saved_values())
+
+    async def _start_sign_in(self) -> ConfigActionResult:
+        """Start the Amazon sign-in and hand its page to the browser.
+
+        The sign-in runs on as a Music Assistant task until the person finishes
+        it in that tab. On success the provider reloads, so the Amazon login
+        reuses the saved session and live updates start.
+        """
+        url: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        mass, instance_id = self.mass, self.instance_id
+
+        async def run() -> None:
+            if await _run_push_sign_in(
+                    mass, instance_id, self._saved_values(), url.set_result):
+                await mass.load_provider_config(
+                    await mass.config.get_provider_config(instance_id))
+
+        # A second press replaces an unfinished sign-in rather than adding one.
+        task = mass.create_task(run(), task_id="ma_alexa_sign_in",
+                                abort_existing=True)
+        await asyncio.wait({url, task}, timeout=30,
+                           return_when=asyncio.FIRST_COMPLETED)
+        if url.done():
+            return ConfigActionResult(
+                message="Sign in to Amazon in the tab that opened. If your "
+                        "browser blocked it, open: " + url.result(),
+                open_url=url.result())
+        return ConfigActionResult(message=settings.push_status_text())
 
     async def handle_async_init(self) -> None:
         self.logger.info("ma_alexa provider build %s", build_stamp())

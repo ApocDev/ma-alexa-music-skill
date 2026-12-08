@@ -4,11 +4,11 @@ Everything else about push is framework-free and tested. This file is not: it
 needs Music Assistant's webserver and its authentication helper, so it is kept
 as thin as it can be and holds no logic worth testing in isolation.
 
-The flow is deliberately the one Music Assistant's own alexa provider uses,
-step for step: an ACTION entry in the provider settings opens a popup,
-`AuthenticationHelper` waits for it to come back, and alexapy's `AlexaProxy`
-serves Amazon's real login pages through a route on MA's webserver so a captcha
-or a two-factor prompt can be answered by hand.
+The flow follows Music Assistant's own alexa provider: alexapy's `AlexaProxy`
+serves Amazon's real login pages through a route on MA's webserver, so a
+captcha, a passkey prompt or a two-factor prompt can be answered by hand. An
+ACTION entry in the provider settings returns the proxy URL for the browser to
+open, and the sign-in finishes in the background once Amazon reports success.
 
 Two reasons to copy it rather than invent something. It is a flow the operator
 has already met if they have ever set up the upstream alexa provider, and
@@ -24,7 +24,9 @@ handed to `PushAuth` to be registered and kept.
 
 from __future__ import annotations
 
-import contextlib
+import asyncio
+import secrets
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from . import alexapy_compat, push_auth
@@ -34,11 +36,25 @@ if TYPE_CHECKING:
 
 # Routes on MA's webserver, live only for the duration of one sign-in.
 #
-# PROXY_PATH is what the proxy rewrites Amazon's URLs to point at, so it is the
-# base and keeps its trailing slash. PROXY_WILDCARD is what is actually
-# registered: one entry, any method, matching every page underneath.
-PROXY_PATH = "/ma_alexa/auth/proxy/"
-PROXY_WILDCARD = "/ma_alexa/auth/proxy/*"
+# Each sign-in gets PROXY_ROOT plus a random token as its base, which the proxy
+# rewrites Amazon's URLs to point at, so it keeps its trailing slash. The proxy
+# fills in the saved Amazon password, so the token keeps it off a guessable
+# path. What is registered is the base plus "*": one entry, any method,
+# matching every page underneath.
+PROXY_ROOT = "/ma_alexa/auth/proxy/"
+
+# How long the proxy waits for someone to finish signing in.
+SIGN_IN_TIMEOUT = 600
+
+_SUCCESS_HTML = (
+    "<html><body><h2>Signed in to Amazon.</h2>"
+    "<p>You can close this tab.</p></body></html>"
+)
+
+
+def proxy_path(token: str) -> str:
+    """The base path one sign-in's proxy is served under."""
+    return f"{PROXY_ROOT}{token}/"
 
 
 # Amazon serves one page holding two forms, and which panel is expanded is
@@ -121,7 +137,7 @@ async def sign_in(
     mass: MusicAssistant,
     auth: push_auth.PushAuth,
     *,
-    session_id: str,
+    on_url: Callable[[str], None],
     url: str,
     email: str,
     password: str,
@@ -131,6 +147,9 @@ async def sign_in(
 ) -> push_auth.AuthState:
     """Run the interactive Amazon sign-in and keep what it produces.
 
+    `on_url` receives the proxy URL once it is ready to be opened. This
+    returns after the person finishes signing in, or after SIGN_IN_TIMEOUT.
+
     Returns the resulting state rather than raising, because this is rendered
     straight into a settings page and an operator needs to be told what to do
     next, not handed a traceback.
@@ -138,7 +157,6 @@ async def sign_in(
     try:
         from aiohttp import web
         from alexapy import AlexaLogin, AlexaProxy
-        from music_assistant.helpers.auth import AuthenticationHelper
     except ImportError as err:  # pragma: no cover - hard dependencies
         return push_auth.AuthState(
             detail=f"Live updates are unavailable: {err}", needs_login=True)
@@ -179,64 +197,39 @@ async def sign_in(
                 needs_login=True,
             )
 
-    base = mass.webserver.base_url.rstrip("/")
-    proxy_url = f"{base}{PROXY_PATH}"
+    path = proxy_path(secrets.token_urlsafe(16))
+    proxy_url = f"{mass.webserver.base_url.rstrip('/')}{path}"
     proxy = AlexaProxy(login, proxy_url)
     await _prefer_signin_page(proxy, login, logger)
-    finished = False
+    signed_in = asyncio.Event()
 
+    async def handler(request: web.Request) -> Any:
+        response = await proxy.all_handler(request)
+        if "Successfully logged in" in getattr(response, "text", ""):
+            # `proxy.all_handler` has already captured the token onto `login`.
+            signed_in.set()
+            return web.Response(text=_SUCCESS_HTML, content_type="text/html")
+        return response
+
+    # One wildcard route, any method. Amazon's login is not two URLs: a
+    # two-factor challenge lands on /ap/cvf/verify, a captcha somewhere else
+    # again, and each unregistered path is a 404 in the middle of a sign-in
+    # that was otherwise working. Music Assistant's own alexa provider used to
+    # register only the base path and /ap/signin/*, and had that gap.
+    #
+    # The catch-all matches a route whose path ends in "/*" by prefix, and a
+    # method of "*" against anything, so this one entry covers every page the
+    # flow can visit.
+    unregister = mass.webserver.register_dynamic_route(f"{path}*", handler, "*")
     try:
-        helper_context = AuthenticationHelper(mass, session_id)
-    except Exception as err:  # noqa: BLE001
-        await push_auth.close_quietly(login)
-        return push_auth.AuthState(
-            detail=f"Could not start the sign-in: {err}", needs_login=True)
-
-    try:
-        async with helper_context as helper:
-
-            async def handler(request: web.Request) -> Any:
-                nonlocal finished
-                response = await proxy.all_handler(request)
-                if "Successfully logged in" in getattr(response, "text", ""):
-                    finished = True
-                    # Send the *browser* to the callback rather than fetching
-                    # it from here.
-                    #
-                    # Both routes release `helper.authenticate()`, so the
-                    # difference is only in what the operator is left looking
-                    # at, and it is the whole difference. Music Assistant's
-                    # callback answers with `<body onload="window.close()">`,
-                    # so a browser that arrives there closes its own popup and
-                    # the settings page simply updates. Fetching it server side
-                    # consumes that page here, and the popup is left showing
-                    # whatever we invent instead, which is a dead end the
-                    # operator has to notice and dismiss.
-                    #
-                    # Music Assistant's own alexa provider fetches it server
-                    # side and hands back a page of its own, which is where
-                    # this started. Following it that far was a mistake: the
-                    # auto-closing popup is the native pattern and it is
-                    # already built.
-                    #
-                    # By this point `proxy.all_handler` has already captured
-                    # the token onto `login`, so nothing is lost by redirecting
-                    # away.
-                    return web.HTTPFound(helper.callback_url)
-                return response
-
-            # One wildcard route, any method. Amazon's login is not two URLs:
-            # a two-factor challenge lands on /ap/cvf/verify, a captcha
-            # somewhere else again, and each unregistered path is a 404 in the
-            # middle of a sign-in that was otherwise working. Music Assistant's
-            # own alexa provider registers only the base path and
-            # /ap/signin/*, and has the same gap.
-            #
-            # The catch-all matches a route whose path ends in "/*" by prefix,
-            # and a method of "*" against anything, so this one entry covers
-            # every page the flow can visit.
-            mass.webserver.register_dynamic_route(PROXY_WILDCARD, handler, "*")
-            await helper.authenticate(proxy_url)
+        on_url(proxy_url)
+        try:
+            await asyncio.wait_for(signed_in.wait(), SIGN_IN_TIMEOUT)
+        except TimeoutError:
+            await push_auth.close_quietly(login)
+            return push_auth.AuthState(
+                detail="Sign-in timed out or was abandoned. Nothing changed.",
+                needs_login=True)
 
         if not await login.test_loggedin():
             await push_auth.close_quietly(login)
@@ -257,18 +250,10 @@ async def sign_in(
             # cookie above is still worth keeping, so the login is not closed.
             logger.info("signed in, but live updates could not be registered")
         return auth.state
-    except KeyError:
-        # No callback parameter: the operator closed the popup.
-        await push_auth.close_quietly(login)
-        return push_auth.AuthState(
-            detail="Sign-in was cancelled.", needs_login=True)
     except Exception as err:  # noqa: BLE001 - rendered, not raised
         await push_auth.close_quietly(login)
         logger.debug("sign-in failed: %s", type(err).__name__)
         return push_auth.AuthState(
             detail=f"Sign-in failed: {err}", needs_login=True)
     finally:
-        if not finished:
-            logger.debug("sign-in ended without a success page")
-        with contextlib.suppress(Exception):
-            mass.webserver.unregister_dynamic_route(PROXY_WILDCARD, "*")
+        unregister()
