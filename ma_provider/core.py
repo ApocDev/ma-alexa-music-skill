@@ -2143,8 +2143,9 @@ def serve_maart(image_id: str, expires: int, sig: str,
     """
     if not verify("maart", image_id, expires, sig):
         return Json(403, {"error": "bad or expired signature"})
+    # MA 2.10 answers 400 to any size outside 0/80/160/256/512/1024.
     return fetch_upstream(
-        f"{MA_STREAM_BASE}/imageproxy/{image_id}?size=600&fmt=jpeg",
+        f"{MA_STREAM_BASE}/imageproxy/{image_id}?size=512&fmt=jpeg",
         range_header, "image/jpeg")
 
 
