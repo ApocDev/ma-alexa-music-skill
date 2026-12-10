@@ -2020,3 +2020,23 @@ def test_a_position_never_goes_negative():
     player._report_position(2.0)
 
     assert player._attr_elapsed_time == 0.0
+
+
+def test_minted_secrets_come_back_decrypted():
+    """A minted value is stored encrypted, and has to be read back in plain text."""
+    provider = _provider_module()
+    store = {}
+    config = SimpleNamespace(
+        get_raw_provider_config_value=lambda instance, key: store.get(key),
+        set_raw_provider_config_value=lambda instance, key, value, encrypted=False: (
+            store.__setitem__(key, "enc:" + value if encrypted else value)),
+        decrypt_string=lambda value: value.removeprefix("enc:"),
+    )
+    instance = _bare_provider(provider)
+    instance.mass = SimpleNamespace(config=config)
+    instance.config.instance_id = "ma_alexa--test"
+
+    first = instance._minted("client_id", "a client id", factory=lambda: "ma-alexa-test")
+
+    assert first == "ma-alexa-test"
+    assert instance._minted("client_id", "a client id") == "ma-alexa-test"

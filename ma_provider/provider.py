@@ -2014,7 +2014,10 @@ class MaAlexaProvider(PlayerProvider):
             self.instance_id, key
         )
         if stored:
-            return str(stored)
+            # The raw value is the encrypted form written below. Using it as is
+            # makes the client id and passphrase Amazon and the user hold
+            # never match.
+            return self.mass.config.decrypt_string(str(stored))
         minted = factory() if factory is not None else secrets.token_hex(length)
         self.mass.config.set_raw_provider_config_value(
             self.instance_id, key, minted, encrypted=True
